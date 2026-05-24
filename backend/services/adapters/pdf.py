@@ -6,7 +6,7 @@ import time
 from urllib.parse import urljoin, urlparse, parse_qs, unquote
 
 import httpx
-import pdfplumber
+import pypdf
 from bs4 import BeautifulSoup
 
 from services.extractor import extract_vegan_dishes
@@ -134,8 +134,8 @@ def _content_length_over_cap(response: httpx.Response) -> bool:
 
 def _scan_pdf_bytes(content: bytes, source: str) -> list[dict]:
     try:
-        with pdfplumber.open(io.BytesIO(content)) as pdf:
-            full_text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+        reader = pypdf.PdfReader(io.BytesIO(content))
+        full_text = "\n".join((page.extract_text() or "") for page in reader.pages)
     except Exception:
         return []
     return extract_vegan_dishes(full_text, source=source)
