@@ -1,4 +1,6 @@
 import asyncio
+import ctypes
+import gc
 import json
 
 import httpx
@@ -11,9 +13,20 @@ from services.scanner import make_client, scan_restaurant, scan_restaurant_pdfs
 
 router = APIRouter()
 
+try:
+    _libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    def _release_mem() -> None:
+        gc.collect()
+        try:
+            _libc.malloc_trim(0)
+        except Exception:
+            pass
+except Exception:
+    def _release_mem() -> None:
+        gc.collect()
+
 SCAN_CONCURRENCY = 4
 SCAN_PER_RESTAURANT_TIMEOUT = 20
-SCAN_PDF_TIMEOUT = 30
 SCAN_RESTAURANT_CAP = 500
 SSE_KEEPALIVE_INTERVAL = 15
 ALLOWED_RADII = {500, 1000, 2000}
@@ -140,14 +153,17 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
             async def scan_one(r):
                 async with semaphore:
                     try:
-                        return ("ok", r, await asyncio.wait_for(
+                        result = await asyncio.wait_for(
                             scan_restaurant(r["id"], r.get("website", ""), r, client=client, defer_pdfs=True),
                             timeout=SCAN_PER_RESTAURANT_TIMEOUT,
-                        ))
+                        )
+                        out = ("ok", r, result)
                     except asyncio.CancelledError:
                         raise
                     except Exception as e:
-                        return ("error", r, str(e))
+                        out = ("error", r, str(e))
+                    _release_mem()
+                    return out
 
             pending = {asyncio.create_task(scan_one(r)) for r in batch}
             scanned = 0
@@ -178,22 +194,27 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
 
                 # Phase 2: process deferred PDFs serially so the working set stays bounded
                 # to a single pypdf parse at a time on the small Scaleway container.
+                # scan_restaurant_pdfs is an async generator that yields ('tick', None)
+                # between PDFs — we forward those as SSE keepalive frames so the
+                # gateway doesn't drop the connection during long parses.
                 for r, pdf_urls, phase1_result in deferred_pdfs:
                     if await request.is_disconnected():
                         break
+                    yield ": keepalive\n\n"
                     try:
-                        final = await asyncio.wait_for(
-                            scan_restaurant_pdfs(
-                                r["id"], r.get("website", ""), r, pdf_urls, phase1_result, client,
-                            ),
-                            timeout=SCAN_PDF_TIMEOUT,
-                        )
-                        if final.get("dishes"):
-                            yield _sse("restaurant", {"restaurant": r, "scan": final})
+                        async for tag, payload in scan_restaurant_pdfs(
+                            r["id"], r.get("website", ""), pdf_urls, phase1_result, client,
+                        ):
+                            if tag == "tick":
+                                yield ": keepalive\n\n"
+                            elif tag == "done":
+                                if payload.get("dishes"):
+                                    yield _sse("restaurant", {"restaurant": r, "scan": payload})
                     except asyncio.CancelledError:
                         raise
                     except Exception as e:
                         yield _sse("error", {"restaurant_id": r["id"], "reason": str(e)})
+                    _release_mem()
 
                 yield _sse("done", {"scanned": scanned, "total": total})
             finally:

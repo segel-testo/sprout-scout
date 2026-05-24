@@ -45,15 +45,20 @@ async def scan_restaurant(
 async def scan_restaurant_pdfs(
     restaurant_id: str,
     website: str,
-    restaurant: dict | None,
     pdf_urls: list[str],
     phase1_result: dict,
     client: httpx.AsyncClient,
-) -> dict:
-    """Phase 2: parse the PDFs that phase 1 deferred. Cache + return the final result."""
+):
+    """Phase 2 async generator. Yields ('tick', None) between PDFs so the caller
+    can emit SSE keepalive frames during long parses, then a final ('done', result)
+    once the cache has been updated."""
     dishes: list[dict] = []
     for url in pdf_urls:
-        dishes += await pdf.scan_url(url, client)
+        try:
+            dishes += await pdf.scan_url(url, client)
+        except Exception:
+            pass
+        yield ("tick", None)
 
     if dishes:
         final = {
@@ -67,7 +72,7 @@ async def scan_restaurant_pdfs(
 
     cache_key = _cache_key(restaurant_id, website)
     await aset_namespaced("scan", cache_key, final)
-    return final
+    yield ("done", final)
 
 
 async def _scan_uncached(
