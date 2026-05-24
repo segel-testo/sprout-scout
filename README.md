@@ -90,7 +90,7 @@ sprout-scout/
     └── src/app/
         ├── components/
         │   ├── search/                # Zip input + SSE subscription
-        │   └── restaurant-card/       # Name, badge, address, phone, amenity tag, primary link
+        │   └── restaurant-card/       # Name, badge, address, amenity tag, primary link
         └── services/
             └── restaurant.ts          # REST + SSE client
 ```
@@ -143,7 +143,7 @@ After either mode finishes, the search bar opens the SSE endpoint immediately, s
 
 The CTA flips role while a scan is running — the green "Begin scan" button becomes a rust-colored "Stop" button (with the trailing arrow swapped for a rotating spinner). Clicking it closes the SSE connection, the backend cleanly cancels in-flight scans, and any restaurants found so far stay on screen.
 
-Result cards are standalone paper surfaces with sage borders and a soft drop shadow, separated by gaps. Each card shows: name, "Vegan options found" badge, address, phone, an amenity tag in the top-right corner (Restaurant / Café / Pub / …), and a single primary-link button on the bottom-right that picks the best target available — delivery platform link → website → Google Maps search.
+Result cards are standalone paper surfaces with sage borders and a soft drop shadow, separated by gaps. Each card shows: name, "Vegan options found" badge, address, an amenity tag in the top-right corner (Restaurant / Café / Pub / …), and a single primary-link button on the bottom-right that picks the best target available — delivery platform link → website → Google Maps search.
 
 When more than 10 restaurants come back, the results paginate at 10/page with a numbered control (smart ellipsis kicks in past 7 pages); switching pages smooth-scrolls back to the top of the results section.
 

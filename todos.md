@@ -253,6 +253,14 @@ Still open as a follow-up if desired (deferred — separate from launch blockers
 
 **Verification:** 1200 = 4–18 s, 1210 = 28–92 s depending on cache warmth, both 149/149 done, no container restarts, no `peer closed connection` errors.
 
+### ✅ 30. UI polish: hide counter during phase 2, drop phone, drop chartreuse mark — DONE (2026-05-24)
+
+Three small frontend-only items spotted after the phase-2 changes shipped (commit `c10c252`):
+
+- **Counter parking at `N/N` during phase 2.** With the `progress` event firing on every phase-1 completion (including deferred ones), the counter hit `total` before phase 2 even started, then sat there for the remaining seconds. Confusing — the caption said "checking PDF menus for 4 more venues" while the number said done. Fix: in `search.html`, wrap `.scan-count` and `.scan-bar` in `@if (pdfPending() === 0)` so during phase 2 only the caption is visible. No backend change. Considered ticking `scanned` only after phase 2 actually finishes each venue, but that's strictly more code for an identical UX.
+- **Phone removed from result cards.** `restaurant-card.html` now renders address only. Phone data still flows from Overpass; just unused in the UI. Dropped the `.meta-sep` + `.meta-item.phone` CSS too.
+- **Chartreuse highlighter bar under "Vegan options found" removed.** Was a chartreuse `::after` rectangle behind the text via `z-index: -1`, intended as a marker-highlight. On click/tap it read as an underline → made the static tag look like an interactive link. Dropped the `::after` rule and the supporting `position: relative` / `width: fit-content` / `padding-bottom: 2px` on `.vegan-tag`.
+
 ### ✅ 29. Phase-1 concurrency raised back to 8 + phase-2 status caption + "Load the rest" — DONE (2026-05-24)
 
 Three small enhancements on top of #28 once the two-phase scan was stable:
