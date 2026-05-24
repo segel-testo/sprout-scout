@@ -90,7 +90,7 @@ async def _fetch_pdf(url: str, client: httpx.AsyncClient) -> bytes | None:
             return None
         if _content_length_over_cap(head):
             return None
-    response = await safe_get(client, url)
+    response = await safe_get(client, url, max_bytes=MAX_PDF_BYTES)
     if response is None or response.status_code >= 400:
         return None
     if "pdf" not in response.headers.get("content-type", "").lower() and not _looks_like_pdf_url(url):

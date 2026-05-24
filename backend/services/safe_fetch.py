@@ -7,6 +7,7 @@ import httpx
 
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 MAX_REDIRECTS = 5
+MAX_BODY_BYTES = 1_500_000
 
 
 def _ip_blocked(addr: str) -> bool:
@@ -54,15 +55,31 @@ async def is_safe_url(url: str) -> bool:
     return await _resolve_safe(host)
 
 
-async def _walk(client: httpx.AsyncClient, url: str, method: str) -> httpx.Response | None:
+async def _walk(client: httpx.AsyncClient, url: str, method: str, max_bytes: int) -> httpx.Response | None:
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         if not await is_safe_url(current):
             return None
         try:
-            response = await client.request(method, current)
+            req = client.build_request(method, current)
+            response = await client.send(req, stream=True)
         except Exception:
             return None
+        try:
+            cl = response.headers.get("content-length")
+            if cl and cl.isdigit() and int(cl) > max_bytes:
+                return None
+            buf = bytearray()
+            try:
+                async for chunk in response.aiter_bytes():
+                    buf.extend(chunk)
+                    if len(buf) > max_bytes:
+                        return None
+            except Exception:
+                return None
+            response._content = bytes(buf)
+        finally:
+            await response.aclose()
         if response.status_code in REDIRECT_STATUSES:
             location = response.headers.get("location")
             if not location:
@@ -73,9 +90,9 @@ async def _walk(client: httpx.AsyncClient, url: str, method: str) -> httpx.Respo
     return None
 
 
-async def safe_get(client: httpx.AsyncClient, url: str) -> httpx.Response | None:
-    return await _walk(client, url, "GET")
+async def safe_get(client: httpx.AsyncClient, url: str, max_bytes: int = MAX_BODY_BYTES) -> httpx.Response | None:
+    return await _walk(client, url, "GET", max_bytes)
 
 
 async def safe_head(client: httpx.AsyncClient, url: str) -> httpx.Response | None:
-    return await _walk(client, url, "HEAD")
+    return await _walk(client, url, "HEAD", 0)
