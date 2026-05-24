@@ -16,13 +16,14 @@ DNS landed via easyname (domain switched from the initial registrar). Records: a
 
 `.domains` order is `sprout-scout.at` then `www.sprout-scout.at`. Apex is canonical (default URL 307-redirects there). Smoke test passed: zip search, "Near me" radius, Impressum + Privacy modals, OSM attribution.
 
-**Latest fixes (2026-05-24) — big-zip OOM resolved.** Scanning zip 1200 (93 venues) or 1210 (149 venues) had been OOM-killing the Scaleway container mid-stream and surfacing as the inline "directory temporarily unavailable" banner. Full investigation log in `todos.md` #26. Net code changes that landed:
+**Latest fixes (2026-05-24) — big-zip OOM resolved.** Scanning zip 1200 (93 venues), 1210 (149), or 1220 (201) had been OOM-killing the Scaleway container mid-stream and surfacing as the inline "directory temporarily unavailable" banner. Full investigation log in `todos.md` #26–#28. Net code changes that landed:
 
 - **`pdfplumber` → `pypdf`** (commit `386b934`). The structural fix. `pdfplumber` was inflating one 849 KB PDF to ~88 MB of working set and taking 13 s on 0.1 vCPU; `pypdf` does the same work in ~5 MB and ~13 s for the worst case observed. Same vegan keyword matches, slightly more chars extracted. MIT licensed, lead maintainer in Germany — fits the EU-sovereignty stance. Rationale + alternative-library comparison documented in `todos.md` #27 and `README.md` *Design Decisions*.
 - **HTML body cap** (commit `d4fa4be`). `safe_get` streams the response body and aborts past 1.5 MB; PDF fetches opt into the existing 10 MB ceiling via a new `max_bytes` parameter. Also closes `security.md` §2.1.
 - **`SCAN_CONCURRENCY` 8 → 4** (commit `8976a59`). Halves the simultaneous parser/connection load.
+- **Two-phase scan, PDFs deferred** (commits `b053f7c` + `ecf712a`). Phase 1 runs all venues with concurrency 4 doing HTML-only extraction; PDF URLs are *collected* but not parsed. Phase 2 iterates the small subset that had deferred PDFs and parses them serially, so peak working set is bounded to one `pypdf` parse at a time. Phase 2 emits `:keepalive` SSE comments between PDFs so the Scaleway gateway doesn't drop the connection during long batches. `gc.collect() + malloc_trim(0)` after every scan releases pypdf / BeautifulSoup arenas back to the OS.
 
-Verified: 1200 = 4–18 s end-to-end, 1210 = 28–92 s depending on cache warmth, both `done` cleanly, peak container RSS ~156 MB, no restarts.
+Verified: 1220 = 38–79 s end-to-end depending on cache warmth, 1210 = 29–71 s, 1200 = 4–18 s. All complete cleanly with zero container restarts. Peak phase-2 RSS stays bounded to single-PDF parse + post-phase-1 baseline.
 
 **Earlier fixes (2026-05-13):**
 - Stuck SSE scan resolved (#24). Sync PDF parsing was blocking the event loop, freezing the SSE stream when a slow/large PDF hit the final batch. Wrapped parsing in `asyncio.to_thread` + a 10 MB PDF size cap. Per-scan timeout dropped 25 → 20 s.

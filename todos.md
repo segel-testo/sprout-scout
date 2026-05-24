@@ -253,6 +253,29 @@ Still open as a follow-up if desired (deferred — separate from launch blockers
 
 **Verification:** 1200 = 4–18 s, 1210 = 28–92 s depending on cache warmth, both 149/149 done, no container restarts, no `peer closed connection` errors.
 
+### ✅ 28. Two-phase scan: defer PDFs to phase 2 — DONE (2026-05-24)
+
+Even after the `pypdf` swap (#27), zip 1220 (201 venues) and 1210 (149 venues with several heavy PDF menus) were still OOM-killing the Scaleway container mid-scan. The cumulative working set of multiple concurrent scans — each potentially fetching + parsing a multi-MB PDF — kept exceeding the 256 MB ceiling.
+
+**Fix landed in two commits:**
+
+- **`b053f7c`** — split `_dispatch` into two modes. With `defer_pdfs=True` the homepage and crawl sub-pages run only HTML extraction; PDF URLs are *collected* via `pdf.collect_pdf_urls` but not fetched/parsed. `_scan_uncached` tags the result with `_pdf_urls_pending` if any URLs were collected but no HTML dishes were found. `scan_restaurant` only caches the result when it's final (no pending PDFs). New `scan_restaurant_pdfs` async generator processes deferred PDF URLs serially and updates the cache. `_stream_scan` in the router runs phase 1 with concurrency 4 (existing), collects `deferred_pdfs` tuples, then iterates phase 2 sequentially after phase 1's `progress=N/N` event.
+- **`ecf712a`** — phase-2 follow-up: emit `:keepalive` SSE comments between each PDF inside `scan_restaurant_pdfs` (it's now an async generator yielding `('tick', None)` ticks) so the Scaleway gateway sees traffic during a 30–60 s phase-2 batch and doesn't close the connection. Also re-added `gc.collect()` + glibc `malloc_trim(0)` after every phase-1 scan and after every phase-2 batch — without it the arena baseline drifted up across scans and the next request would tip over the limit.
+
+**Verification on live deployment:**
+
+| zip | venues | total | phase 1 | phase 2 | hits | errors | keepalives |
+|-----|--------|-------|---------|---------|------|--------|------------|
+| 1220 (cold) | 201 | 78.9 s | 33.1 s | 45.9 s | 35 | 0 | — |
+| 1220 (warm) | 201 | 37.5 s | 37.5 s | 0 s (cache) | 35 | 0 | 0 |
+| 1210 (cold) | 149 | 70.9 s | 28.6 s | 42.3 s | 11 | 0 | 5 |
+| 1210 (warm) | 149 | 28.9 s | 28.9 s | 0 s (cache) | 11 | 0 | 0 |
+| 1200 (warm) | 93  | 18.2 s | 18.2 s | 0 s (cache) | 6  | 0 | 0 |
+
+No container restarts during any of these runs. Phase-2 keepalive count = 5 on the cold 1210 run is the gateway-keeping mechanism doing its job.
+
+**Trade-off introduced:** in phase-1 deferred mode the homepage's `pdf.scan` no longer runs *before* `generic.scan`. So for sites where both HTML and PDF mention vegan, HTML now wins. Net effect on `tests.scan_examples`: zero — Bruder still extracts 10 dishes because the test calls `_scan_uncached` with default `defer_pdfs=False`, preserving the original PDF-first order for the test harness. Production big-zip scans use phase 1 = HTML-first by design; the difference is acceptable for keyword matching.
+
 ### ✅ 27. Swap `pdfplumber` → `pypdf` — DONE (2026-05-24)
 
 The library swap that actually fixed #26. Documented here separately because the *why* will be relevant if anyone reaches for `pdfplumber` again or needs to evaluate Python PDF libraries.

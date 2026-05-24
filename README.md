@@ -123,6 +123,8 @@ Events emitted:
 
 Concurrency: up to 4 scans in flight, 20s timeout per scan, cancels cleanly on client disconnect. Emits a `:keepalive` SSE comment every 15s of idle so proxies don't drop long-running streams. PDF parsing runs off-loop via `asyncio.to_thread` so a slow `pypdf.PdfReader` can't stall the SSE stream; PDFs over 10 MB are skipped without being parsed. HTML response bodies are capped at 1.5 MB inside `safe_get` (streamed + aborted past the cap) so an attacker-controlled `website` tag can't OOM the container.
 
+The scan runs in **two phases** so big zips (~150+ venues) fit inside the 256 MB container ceiling. Phase 1 runs all venues with concurrency 4 but the PDF adapter is replaced by a collect-only step — `pdf.collect_pdf_urls` returns the URLs without fetching or parsing. HTML / delivery-link / generic / crawl results stream as they complete. Phase 2 then iterates the small subset of venues that had deferred PDFs and parses them **serially**, so peak working set is bounded to one `pypdf` parse at a time. The generator emits a `:keepalive` SSE comment between each PDF so the Scaleway gateway sees traffic during a long batch. `gc.collect()` + glibc `malloc_trim(0)` runs after every scan to release pypdf / BeautifulSoup arenas back to the OS.
+
 ### `GET /health`
 Health check.
 
