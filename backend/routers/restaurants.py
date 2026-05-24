@@ -7,12 +7,13 @@ from fastapi.responses import StreamingResponse
 
 from services.cache import aget_cached, aset_cached
 from services.overpass import FOOD_AMENITIES, fetch_restaurants, fetch_restaurants_by_radius
-from services.scanner import make_client, scan_restaurant
+from services.scanner import make_client, scan_restaurant, scan_restaurant_pdfs
 
 router = APIRouter()
 
 SCAN_CONCURRENCY = 4
 SCAN_PER_RESTAURANT_TIMEOUT = 20
+SCAN_PDF_TIMEOUT = 30
 SCAN_RESTAURANT_CAP = 500
 SSE_KEEPALIVE_INTERVAL = 15
 ALLOWED_RADII = {500, 1000, 2000}
@@ -133,13 +134,14 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
             return
 
         semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
+        deferred_pdfs: list[tuple[dict, list[str], dict]] = []
 
         async with make_client() as client:
             async def scan_one(r):
                 async with semaphore:
                     try:
                         return ("ok", r, await asyncio.wait_for(
-                            scan_restaurant(r["id"], r.get("website", ""), r, client=client),
+                            scan_restaurant(r["id"], r.get("website", ""), r, client=client, defer_pdfs=True),
                             timeout=SCAN_PER_RESTAURANT_TIMEOUT,
                         ))
                     except asyncio.CancelledError:
@@ -164,11 +166,35 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
                     for task in done:
                         kind, r, payload = await task
                         scanned += 1
-                        if kind == "ok" and payload.get("dishes"):
-                            yield _sse("restaurant", {"restaurant": r, "scan": payload})
+                        if kind == "ok":
+                            pdf_urls = payload.pop("_pdf_urls_pending", None) if isinstance(payload, dict) else None
+                            if payload.get("dishes"):
+                                yield _sse("restaurant", {"restaurant": r, "scan": payload})
+                            elif pdf_urls:
+                                deferred_pdfs.append((r, pdf_urls, payload))
                         elif kind == "error":
                             yield _sse("error", {"restaurant_id": r["id"], "reason": payload})
                         yield _sse("progress", {"scanned": scanned, "total": total})
+
+                # Phase 2: process deferred PDFs serially so the working set stays bounded
+                # to a single pypdf parse at a time on the small Scaleway container.
+                for r, pdf_urls, phase1_result in deferred_pdfs:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        final = await asyncio.wait_for(
+                            scan_restaurant_pdfs(
+                                r["id"], r.get("website", ""), r, pdf_urls, phase1_result, client,
+                            ),
+                            timeout=SCAN_PDF_TIMEOUT,
+                        )
+                        if final.get("dishes"):
+                            yield _sse("restaurant", {"restaurant": r, "scan": final})
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:
+                        yield _sse("error", {"restaurant_id": r["id"], "reason": str(e)})
+
                 yield _sse("done", {"scanned": scanned, "total": total})
             finally:
                 for t in pending:

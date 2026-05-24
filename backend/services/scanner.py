@@ -29,15 +29,45 @@ async def scan_restaurant(
     website: str,
     restaurant: dict | None = None,
     client: httpx.AsyncClient | None = None,
+    defer_pdfs: bool = False,
 ) -> dict:
     cache_key = _cache_key(restaurant_id, website)
     cached = await aget_namespaced("scan", cache_key)
     if cached is not None:
         return cached
 
-    result = await _scan_uncached(restaurant_id, website, restaurant, client)
-    await aset_namespaced("scan", cache_key, result)
+    result = await _scan_uncached(restaurant_id, website, restaurant, client, defer_pdfs=defer_pdfs)
+    if not result.get("_pdf_urls_pending"):
+        await aset_namespaced("scan", cache_key, result)
     return result
+
+
+async def scan_restaurant_pdfs(
+    restaurant_id: str,
+    website: str,
+    restaurant: dict | None,
+    pdf_urls: list[str],
+    phase1_result: dict,
+    client: httpx.AsyncClient,
+) -> dict:
+    """Phase 2: parse the PDFs that phase 1 deferred. Cache + return the final result."""
+    dishes: list[dict] = []
+    for url in pdf_urls:
+        dishes += await pdf.scan_url(url, client)
+
+    if dishes:
+        final = {
+            "restaurant_id": restaurant_id,
+            "dishes": _dedupe(dishes),
+            "no_menu": False,
+            "delivery_link": phase1_result.get("delivery_link"),
+        }
+    else:
+        final = {k: v for k, v in phase1_result.items() if k != "_pdf_urls_pending"}
+
+    cache_key = _cache_key(restaurant_id, website)
+    await aset_namespaced("scan", cache_key, final)
+    return final
 
 
 async def _scan_uncached(
@@ -45,15 +75,16 @@ async def _scan_uncached(
     website: str,
     restaurant: dict | None,
     client: httpx.AsyncClient | None = None,
+    defer_pdfs: bool = False,
 ) -> dict:
     if not website:
         return no_menu_payload(restaurant_id, restaurant)
 
     if client is None:
         async with make_client() as owned:
-            dishes, delivery_link = await _dispatch(website, owned)
+            dishes, delivery_link, pdf_urls = await _dispatch(website, owned, defer_pdfs=defer_pdfs)
     else:
-        dishes, delivery_link = await _dispatch(website, client)
+        dishes, delivery_link, pdf_urls = await _dispatch(website, client, defer_pdfs=defer_pdfs)
 
     if dishes:
         return {
@@ -63,18 +94,25 @@ async def _scan_uncached(
             "delivery_link": delivery_link,
         }
 
-    return no_menu_payload(restaurant_id, restaurant, delivery_link=delivery_link)
+    result = no_menu_payload(restaurant_id, restaurant, delivery_link=delivery_link)
+    if pdf_urls:
+        result["_pdf_urls_pending"] = pdf_urls
+    return result
 
 
-async def _dispatch(website: str, client: httpx.AsyncClient) -> tuple[list[dict], dict | None]:
+async def _dispatch(
+    website: str,
+    client: httpx.AsyncClient,
+    defer_pdfs: bool = False,
+) -> tuple[list[dict], dict | None, list[str]]:
     if foodora.is_foodora_url(website):
-        return [], _delivery_link("foodora", website)
+        return [], _delivery_link("foodora", website), []
     if lieferando.is_lieferando_url(website):
-        return [], _delivery_link("lieferando", website)
+        return [], _delivery_link("lieferando", website), []
 
     response = await safe_get(client, website)
     if response is None or response.status_code >= 400:
-        return [], None
+        return [], None, []
     soup, text = _parse(response.text)
     final_url = str(response.url)
 
@@ -84,25 +122,43 @@ async def _dispatch(website: str, client: httpx.AsyncClient) -> tuple[list[dict]
     elif (link := lieferando.find_lieferando_link(soup)):
         delivery_link = _delivery_link("lieferando", link)
 
-    if (dishes := await pdf.scan(soup, final_url, client)):
-        return dishes, delivery_link
+    pdf_urls: list[str] = []
+    if defer_pdfs:
+        pdf_urls = pdf.collect_pdf_urls(soup, final_url)
+    else:
+        if (dishes := await pdf.scan(soup, final_url, client)):
+            return dishes, delivery_link, []
+
     if (dishes := await generic.scan(text, final_url)):
-        return dishes, delivery_link
-    if (dishes := await _crawl_menu_links(soup, final_url, client)):
-        return dishes, delivery_link
-    return [], delivery_link
+        return dishes, delivery_link, []
+
+    sub_dishes, sub_pdf_urls = await _crawl_menu_links(soup, final_url, client, defer_pdfs=defer_pdfs)
+    if sub_dishes:
+        return sub_dishes, delivery_link, []
+    pdf_urls += sub_pdf_urls
+
+    return [], delivery_link, pdf_urls
 
 
-async def _crawl_menu_links(soup: BeautifulSoup, base_url: str, client: httpx.AsyncClient) -> list[dict]:
+async def _crawl_menu_links(
+    soup: BeautifulSoup,
+    base_url: str,
+    client: httpx.AsyncClient,
+    defer_pdfs: bool = False,
+) -> tuple[list[dict], list[str]]:
     dishes: list[dict] = []
+    pdf_urls: list[str] = []
     for link in generic.find_menu_links(soup, base_url):
         response = await safe_get(client, link)
         if response is None or response.status_code >= 400:
             continue
         sub_soup, sub_text = _parse(response.text)
-        dishes += await pdf.scan(sub_soup, link, client)
+        if defer_pdfs:
+            pdf_urls += pdf.collect_pdf_urls(sub_soup, link)
+        else:
+            dishes += await pdf.scan(sub_soup, link, client)
         dishes += await generic.scan(sub_text, link)
-    return dishes
+    return dishes, pdf_urls
 
 
 def _parse(html: str) -> tuple[BeautifulSoup, str]:
