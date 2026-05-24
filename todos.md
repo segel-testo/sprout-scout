@@ -235,6 +235,51 @@ Still open as a follow-up if desired (deferred — separate from launch blockers
 
 `search.html`: both Zip-mode and Radius-mode CTAs had a trailing `↗` SVG (`<span class="cta-nib">`) next to the label. Removed from both blocks. `search.scss`: corresponding `.cta-nib` selector + hover translate rule deleted. `.cta-glyph` (the leaf badge on the left) and `.cta-spinner` are unchanged.
 
+### ✅ 26. Container OOM on big-zip scans — DONE (2026-05-24)
+
+**Symptom:** scanning zip 1200 (93 venues) or 1210 (149 venues) from the live site got stuck mid-stream and then showed the inline "directory temporarily unavailable" banner. Phone repro on cellular surfaced it consistently.
+
+**Investigation (full log of fixes shipped this day):**
+
+1. **Reproduced from the desktop:** streaming `/api/restaurants/scan?zip_code=1200` showed 88/93 events, then **146 s of total silence (no `:keepalive` frames)**, then `RemoteProtocolError: peer closed connection`. Same pattern at 1210. Looked like the event loop was wedged.
+2. **Pulled Scaleway Cockpit logs** (via a temporary read-only token + Loki/Prometheus REST APIs) and matched timestamps. Every scan request was followed ~30–40 s later by `INFO:     Started server process [1]` — a **fresh uvicorn instance, i.e. Scaleway was killing and respawning the container mid-stream.** The SSE drop was the consequence, not the cause.
+3. **Memory metrics confirmed OOM-shaped kill:** `serverless_container_memory_usage_bytes` showed RSS climbing 128 → 421 MB during a scan, then dropping to 0 (kill) — even though `memory_limit` is configured at 256 MB. Scaleway's actual enforcement ceiling sits ~500 MB for a 256 MB-configured container; the spikes between metric samples crossed it.
+4. **First fix — HTML body cap (commit `d4fa4be`):** `safe_get` was reading whole HTML bodies into `response.text` with no upper bound. Switched it to `client.send(stream=True)` + chunk-bounded read; aborts past `MAX_BODY_BYTES = 1.5 MB`. PDF fetches opt into the existing 10 MB cap via a new `max_bytes` parameter. This also closes [security.md §2.1](security.md). Cut peak RSS from 421 → 235 MB on 1200, but **container still OOM-killed**.
+5. **Second attempt — `SCAN_CONCURRENCY` 8 → 4 + per-scan RSS logging (commit `8976a59`):** halves the simultaneous parser/connection load. Added structured per-scan logs (`scan id=... dt=... kind=... rss_mb=...`) and `scan_start`/`scan_end` so we could see what the container was actually doing. Helped some but the kill pattern returned.
+6. **Third attempt — `gc.collect()` + `malloc_trim(0)` after each scan (commit `eb132a3`):** suspected glibc allocator retention. Probe logged `rss_pre` / `rss_post` / `freed`. On 1200 this fully fixed the OOM — four back-to-back scans stabilized at RSS ~161 MB. **But 1210 still failed**, and on the slow scans `freed=0` meaning the allocator couldn't reclaim because concurrent scans were still using the same memory pages.
+7. **Fourth attempt — per-adapter memory deltas (commit `22d3c43`):** added log lines around each scanner stage (fetch / parse / pdf_fetch / pdf_parse / crawl) with size + RSS delta + duration. Smoking gun: a single 849 KB PDF expanded to `d_rss=+88 MB` and took 13 s to parse inside `pdfplumber.extract_text()`. The "leak" wasn't a Python reference leak — it was `pdfplumber`'s genuine working-set blow-up, ~100× the source bytes.
+8. **Real fix — swap `pdfplumber` → `pypdf` (commit `386b934`):** see §27 below. After this swap, 1210 finishes 149/149 cleanly with peak RSS ~156 MB.
+9. **Cleanup (commit `d4871df`):** removed the diagnostic probes (per-stage logs, `gc.collect`/`malloc_trim`, per-scan RSS log, sprout logger setup). Kept the HTML body cap, the `SCAN_CONCURRENCY=4`, and the `pypdf` swap — those earn their keep. Reverted scanner/pdf/main/routers back to a clean state otherwise.
+
+**Verification:** 1200 = 4–18 s, 1210 = 28–92 s depending on cache warmth, both 149/149 done, no container restarts, no `peer closed connection` errors.
+
+### ✅ 27. Swap `pdfplumber` → `pypdf` — DONE (2026-05-24)
+
+The library swap that actually fixed #26. Documented here separately because the *why* will be relevant if anyone reaches for `pdfplumber` again or needs to evaluate Python PDF libraries.
+
+**Local A/B on Bruder & Schwester's 2.4 MB menu PDF:**
+
+|              | `pypdf` | `pdfplumber` |
+|--------------|---------|--------------|
+| parse time   | 13 s    | 52 s         |
+| peak Python mem (tracemalloc) | **23 MB** | **227 MB** |
+| chars extracted | 17,331 | 16,648 |
+| vegan keyword matches | 8 | 8 |
+
+`pypdf` is ~10× lighter, 4× faster, extracts **more** characters and finds the **same** vegan matches. For our keyword-driven extractor (`extract_vegan_dishes`), there's no quality regression — the integration test (`tests.scan_examples`) actually gets *better* (Bruder went from 7 → 10 dishes).
+
+**Why `pypdf` over the alternatives:**
+
+- **`pypdf` (MIT, lead maintainer Martin Thoma, Germany).** Lightweight, fast, well-maintained. Text quality is good for plain-text PDFs and most menu PDFs; weaker than `pdfplumber` on complex tables and zero help on scanned/image-only PDFs (same as `pdfplumber`, which is why OCR is still tracked as v2.1 backlog).
+- **`PyMuPDF` / `fitz` (AGPL-3.0, MuPDF by Robin Watts / Paul Gardiner, UK; bindings by Artifex, US).** Lowest memory, fastest, best extraction quality. Rejected because AGPL-3.0 virally applies to anything that uses the API over a network. Sprout Scout's backend is public on Codeberg so it'd technically comply, but the license locks future direction (no proprietary forks, anyone using the deployed API can demand source). Not worth it for a ~2× win over `pypdf`.
+- **`borb` (Apache 2.0, Joris Schellekens, Antwerp).** Decent quality, moderate memory. Less mature than `pypdf` for our use case; no compelling reason to pick over `pypdf`.
+- **`pdfminer.six` (MIT, Switzerland fork).** Same parent code as `pdfplumber` — same memory profile. Skipped.
+- **`pdfplumber` (the previous choice).** Built on `pdfminer.six` + adds layout/table extraction. Layout features unused by us. Memory cost catastrophic on 0.1 vCPU Scaleway container (see #26).
+
+**Decision rule for future PDF work:** start with `pypdf`. If a specific case needs layout-accurate extraction (e.g. table-of-prices recognition), evaluate whether the layout signal actually changes scanner output before bringing back a heavier parser. The Scaleway container's working-set ceiling is the binding constraint, not extraction sophistication.
+
+Requirements footprint also shrank: dropped `pdfplumber`, `pdfminer.six`, and `pypdfium2` (transitive deps), added `pypdf`. Net –3 packages.
+
 ---
 
 ## 🔭 v2 backlog (post-launch)

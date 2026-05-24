@@ -52,7 +52,7 @@ Find vegan dishes at local restaurants — search by zip code, we scan the menus
 | Frontend | Angular 21 |
 | Backend | Python 3.13 + FastAPI |
 | Restaurant data | OpenStreetMap / Overpass API |
-| PDF parsing | `pdfplumber` |
+| PDF parsing | `pypdf` |
 | Web scraping | `BeautifulSoup` + `httpx` |
 | Streaming | Server-Sent Events (FastAPI `StreamingResponse`) |
 | Caching | File-based (`backend/.cache/`, 1 week TTL) |
@@ -121,7 +121,7 @@ Events emitted:
 - `error` — `{ restaurant_id, reason }` on scan failure
 - `done` — `{ scanned, total }` when the batch is finished
 
-Concurrency: up to 8 scans in flight, 20s timeout per scan, cancels cleanly on client disconnect. Emits a `:keepalive` SSE comment every 15s of idle so proxies don't drop long-running streams. PDF parsing runs off-loop via `asyncio.to_thread` so a slow `pdfplumber.extract_text()` can't stall the SSE stream; PDFs over 10 MB are skipped without being parsed.
+Concurrency: up to 4 scans in flight, 20s timeout per scan, cancels cleanly on client disconnect. Emits a `:keepalive` SSE comment every 15s of idle so proxies don't drop long-running streams. PDF parsing runs off-loop via `asyncio.to_thread` so a slow `pypdf.PdfReader` can't stall the SSE stream; PDFs over 10 MB are skipped without being parsed. HTML response bodies are capped at 1.5 MB inside `safe_get` (streamed + aborted past the cap) so an attacker-controlled `website` tag can't OOM the container.
 
 ### `GET /health`
 Health check.
@@ -370,6 +370,7 @@ smoke-test the live frontend before DNS flips. Drop it after launch.
 - **Vegan detection.** Keyword-based (kept intentionally simple); `vegetarisch` is *not* a match since it's not vegan. Negation tokens (`kein`, `ohne`, `leider`, `no`, `without`) suppress matches. Two-pass legend parsing picks up symbol markers like `V = vegan` even when the legend lives elsewhere on the page. "Vegan on request" gets a 0.3 confidence instead of a full match.
 - **One-hop crawl, not a full crawler.** When the homepage yields nothing, the scanner follows up to 4 same-host links whose path/text matches obvious menu words and runs both adapters on each. Anything deeper (JS-rendered menus, interactive menu builders) is out of scope — no headless browser.
 - **PDF embedding.** Supports `<a href>`, `<iframe>`, `<object>`, `<embed>`, content-type sniffing for extension-less URLs, and PDF.js viewer query-param unwrapping.
+- **PDF library: `pypdf`, not `pdfplumber`.** `pdfplumber` was the original choice but on the live Scaleway container (256 MB / 100 mvCPU) it caused repeat OOM-kills on big zips (1200 → 93 venues, 1210 → 149). Cockpit logs + per-scan RSS probes showed `pdfplumber.extract_text()` expanding one 849 KB menu PDF into ~88 MB of working set and taking ~13 s on 0.1 vCPU; with 4 concurrent scans the working set stacked past the container limit and the SSE stream dropped mid-flight. Local A/B on Bruder & Schwester's 2.4 MB menu PDF: `pypdf` 13 s / 23 MB peak vs `pdfplumber` 52 s / 227 MB peak with the same vegan-keyword matches (and more chars extracted). `pypdf` is MIT-licensed, lead-maintained from Germany (fits the EU-sovereignty stance), and the extraction quality is good enough for keyword matching even though it's weaker than `pdfplumber` on complex table layouts. If a future case needs layout-accurate extraction, reach for `pypdf` first and only fall back to a heavier parser when the simple path actually fails.
 - **Caching.** File-based JSON in `backend/.cache/`, 1-week TTL. Restaurant lists cached by zip; radius lists cached by `AT_radius_{round(lat,3)}_{round(lon,3)}_{radius}` (a ~100m grid so nearby taps share); scan results cached by `{restaurant_id}_{sha1(website)[:10]}` so the same URL doesn't re-scan on every search.
 - **SSE over WebSockets.** One-way stream, plain HTTP, browser-native `EventSource`. No extra dependency needed — FastAPI's `StreamingResponse` emits the `event:` / `data:` frames directly.
 - **Overpass resilience.** Public Overpass API regularly returns 504 / 502 / 429 under load. `_run_query` retries up to 3 attempts with 1s/2s backoff on those statuses and on `httpx.RequestError`; persistent failures convert to `HTTPException(503)` at the router so the frontend can show a friendly "directory temporarily unavailable" message instead of a 500 stack trace. The `EventSource` client also distinguishes connection-failed-before-any-event from a normal end-of-stream so a backend 503 surfaces as an inline error rather than an indefinite spinner.

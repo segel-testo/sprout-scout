@@ -8,16 +8,24 @@ Resume here after a break.
 - **Deploy repo (Codeberg):** https://codeberg.org/heislsheimen/sprout-scout
 - **Local path:** `C:\Vali\coding\sprout-scout`
 
-## Where we stopped (2026-05-13)
+## Where we stopped (2026-05-24)
 
-**The site is live at <https://sprout-scout.at/>.** Backend at <https://api.sprout-scout.at/> (Scaleway, fr-par, scale-to-zero with S3-backed cache). Frontend on Codeberg Pages. `www.sprout-scout.at` cert is now provisioned and 307-redirects to the apex cleanly.
+**The site is live at <https://sprout-scout.at/>.** Backend at <https://api.sprout-scout.at/> (Scaleway, fr-par, scale-to-zero with S3-backed cache). Frontend on Codeberg Pages. `www.sprout-scout.at` cert is provisioned and 307-redirects to the apex cleanly.
 
 DNS landed via easyname (domain switched from the initial registrar). Records: apex `A 217.197.84.141` + `AAAA 2a0a:4580:103f:c0de::2` (Codeberg), apex `TXT sprout-scout.heislsheimen.codeberg.page` (Codeberg's apex owner-lookup — without it pages-server returns 424 *"could not obtain repo owner from custom domain"*), `www CNAME sprout-scout.heislsheimen.codeberg.page` (project-site format, **not** `heislsheimen.codeberg.page`), `api CNAME sproutscout6ac23ac7-sprout-scout-api.functions.fnc.fr-par.scw.cloud` + custom domain added on the container so Scaleway auto-provisioned a Let's Encrypt cert.
 
 `.domains` order is `sprout-scout.at` then `www.sprout-scout.at`. Apex is canonical (default URL 307-redirects there). Smoke test passed: zip search, "Near me" radius, Impressum + Privacy modals, OSM attribution.
 
-**Latest fixes (2026-05-13):**
-- Stuck SSE scan resolved (#24). `pdfplumber` parsing was blocking the event loop synchronously, freezing the SSE stream when a slow/large PDF hit the final batch (e.g. `1200`). Now wrapped in `asyncio.to_thread` + a 10 MB PDF size cap. Per-scan timeout dropped 25 → 20 s.
+**Latest fixes (2026-05-24) — big-zip OOM resolved.** Scanning zip 1200 (93 venues) or 1210 (149 venues) had been OOM-killing the Scaleway container mid-stream and surfacing as the inline "directory temporarily unavailable" banner. Full investigation log in `todos.md` #26. Net code changes that landed:
+
+- **`pdfplumber` → `pypdf`** (commit `386b934`). The structural fix. `pdfplumber` was inflating one 849 KB PDF to ~88 MB of working set and taking 13 s on 0.1 vCPU; `pypdf` does the same work in ~5 MB and ~13 s for the worst case observed. Same vegan keyword matches, slightly more chars extracted. MIT licensed, lead maintainer in Germany — fits the EU-sovereignty stance. Rationale + alternative-library comparison documented in `todos.md` #27 and `README.md` *Design Decisions*.
+- **HTML body cap** (commit `d4fa4be`). `safe_get` streams the response body and aborts past 1.5 MB; PDF fetches opt into the existing 10 MB ceiling via a new `max_bytes` parameter. Also closes `security.md` §2.1.
+- **`SCAN_CONCURRENCY` 8 → 4** (commit `8976a59`). Halves the simultaneous parser/connection load.
+
+Verified: 1200 = 4–18 s end-to-end, 1210 = 28–92 s depending on cache warmth, both `done` cleanly, peak container RSS ~156 MB, no restarts.
+
+**Earlier fixes (2026-05-13):**
+- Stuck SSE scan resolved (#24). Sync PDF parsing was blocking the event loop, freezing the SSE stream when a slow/large PDF hit the final batch. Wrapped parsing in `asyncio.to_thread` + a 10 MB PDF size cap. Per-scan timeout dropped 25 → 20 s.
 - Removed the trailing `↗` arrow from the Begin scan / Stop CTA in both zip and radius modes (#25).
 
 ## First message to Claude (resume)

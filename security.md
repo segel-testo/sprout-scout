@@ -1,6 +1,8 @@
 # Sprout Scout — Security Review
 
-Audit date: 2026-05-13. Scope: backend (`/api/*`) only. Status of every item: **open** — to be addressed in a follow-up pass.
+Audit date: 2026-05-13. Scope: backend (`/api/*`) only.
+
+**2026-05-24 update — §2.1 (HTML size cap) is fixed** (commit `d4fa4be`). `safe_get` now streams the body and aborts past a 1.5 MB cap; PDF fetches opt into the original 10 MB ceiling via a `max_bytes` parameter. This was driven by a real OOM, not a theoretical concern: zip 1200 + 1210 scans repeatedly killed the Scaleway container mid-stream. Working set was also reduced by swapping `pdfplumber` → `pypdf` (commit `386b934`), which cut per-PDF peak memory ~18× (88 MB → 5 MB on the worst case observed). `SCAN_CONCURRENCY` is now 4 (was 8). All other items below remain open.
 
 Anchor facts:
 
@@ -8,8 +10,8 @@ Anchor facts:
 - Scaleway Serverless Container, `fr-par`: 256 MB / 100 mvCPU / `max_scale=5`.
 - Scaleway free pool: 400 000 GB-s memory + 200 000 vCPU-s / month.
 - Cache backend: Scaleway Object Storage (S3), 1-week TTL.
-- `SCAN_RESTAURANT_CAP = 500` per scan request; `SCAN_CONCURRENCY = 8` per stream.
-- PDF body capped at 10 MB; **HTML body is uncapped**.
+- `SCAN_RESTAURANT_CAP = 500` per scan request; `SCAN_CONCURRENCY = 4` per stream (was 8, dropped 2026-05-24).
+- PDF body capped at 10 MB; HTML body capped at 1.5 MB (since 2026-05-24, commit `d4fa4be`).
 - `services/safe_fetch.py` blocks private / loopback / link-local / reserved / multicast / unspecified IPs. Does **not** restrict public IPs.
 
 ---
@@ -39,17 +41,13 @@ Each unique scan key writes one ~1 KB object to S3. 5 M objects ≈ 5 GB → wit
 
 ## 2. Resource exhaustion (container DoS)
 
-### 2.1 No size cap on initial HTML fetch — OOM vector
+### 2.1 No size cap on initial HTML fetch — OOM vector  *(fixed 2026-05-24, commit `d4fa4be`)*
 
-`scanner._dispatch`:
+Original concern: `scanner._dispatch` did `html = response.text` with no upper bound on `response.text`. Attacker-controlled OSM `website` tag could serve a multi-hundred-MB stream and OOM the container.
 
-```python
-response = await safe_get(client, website)
-...
-html = response.text  # whole body into RAM, no cap
-```
+Resolution: `safe_get` now streams via `client.send(req, stream=True)` and aborts past a 1.5 MB body cap (`MAX_BODY_BYTES` in `safe_fetch.py`). `safe_get(client, url, max_bytes=...)` accepts an override so the PDF adapter can still fetch up to 10 MB. Pre-check of `Content-Length` rejects oversized responses before the body is read; chunked-encoded responses are bounded mid-stream.
 
-Same in `_crawl_menu_links` (`sub_html = response.text`). Attacker controls the URL via OSM → serves a 500 MB HTML stream → container OOMs (256 MB ceiling). Only PDFs have a size cap (`MAX_PDF_BYTES = 10 MB`).
+This was exercised live by zip 1200 + 1210 traffic — same vector, except triggered by an honestly-large page rather than an attacker. Fix closed both cases.
 
 ### 2.2 Threadpool starvation
 
