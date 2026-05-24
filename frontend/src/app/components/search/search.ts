@@ -56,6 +56,7 @@ export class Search implements OnDestroy {
 
   scanProgress = signal<{ scanned: number; total: number } | null>(null);
   scanCapped = signal(false);
+  pdfPending = signal<number>(0);
 
   currentPage = signal(1);
   totalPages = computed(() => Math.max(1, Math.ceil(this.items().length / PAGE_SIZE)));
@@ -158,6 +159,7 @@ export class Search implements OnDestroy {
     this.currentPage.set(1);
     this.scanProgress.set(null);
     this.scanCapped.set(false);
+    this.pdfPending.set(0);
     this.lastScanWasEmpty.set(false);
     this.streamSub?.unsubscribe();
 
@@ -176,10 +178,20 @@ export class Search implements OnDestroy {
           }
         } else if (event.type === 'restaurant') {
           this.items.update((list) => [...list, { restaurant: event.restaurant, scan: event.scan }]);
+          if (this.pdfPending() > 0) {
+            this.pdfPending.update((n) => Math.max(0, n - 1));
+          }
         } else if (event.type === 'progress') {
           this.scanProgress.set({ scanned: event.scanned, total: event.total });
+        } else if (event.type === 'pdf_phase') {
+          this.pdfPending.set(event.count);
+        } else if (event.type === 'error') {
+          if (this.pdfPending() > 0) {
+            this.pdfPending.update((n) => Math.max(0, n - 1));
+          }
         } else if (event.type === 'done') {
           this.loading.set(false);
+          this.pdfPending.set(0);
           if (this.items().length === 0 && (this.scanProgress()?.total ?? 0) > 0) {
             this.error.set(
               this.mode() === 'radius'

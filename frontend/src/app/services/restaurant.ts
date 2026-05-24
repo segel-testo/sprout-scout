@@ -27,6 +27,7 @@ export type ScanEvent =
   | { type: 'restaurant'; restaurant: Restaurant; scan: ScanResult }
   | { type: 'progress'; scanned: number; total: number }
   | { type: 'error'; restaurant_id: string; reason: string }
+  | { type: 'pdf_phase'; count: number }
   | { type: 'done'; scanned: number; total: number };
 
 @Injectable({ providedIn: 'root' })
@@ -72,6 +73,7 @@ export class RestaurantService {
       source.addEventListener('restaurant', forward('restaurant') as EventListener);
       source.addEventListener('progress', forward('progress') as EventListener);
       source.addEventListener('error', forward('error') as EventListener);
+      source.addEventListener('pdf_phase', forward('pdf_phase') as EventListener);
       source.addEventListener('done', forward('done') as EventListener);
 
       source.onerror = () => {

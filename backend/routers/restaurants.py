@@ -25,7 +25,7 @@ except Exception:
     def _release_mem() -> None:
         gc.collect()
 
-SCAN_CONCURRENCY = 4
+SCAN_CONCURRENCY = 8
 SCAN_PER_RESTAURANT_TIMEOUT = 20
 SCAN_RESTAURANT_CAP = 500
 SSE_KEEPALIVE_INTERVAL = 15
@@ -197,6 +197,8 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
                 # scan_restaurant_pdfs is an async generator that yields ('tick', None)
                 # between PDFs — we forward those as SSE keepalive frames so the
                 # gateway doesn't drop the connection during long parses.
+                if deferred_pdfs:
+                    yield _sse("pdf_phase", {"count": len(deferred_pdfs)})
                 for r, pdf_urls, phase1_result in deferred_pdfs:
                     if await request.is_disconnected():
                         break

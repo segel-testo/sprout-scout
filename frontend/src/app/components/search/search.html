@@ -172,11 +172,16 @@
       <span class="scan-tot">{{ p.total }}</span>
     </div>
     <p class="scan-caption">
-      <em>reading menus</em>
-      @if (scanCapped()) {
-        · limited to first {{ p.total }}
-      } @else if (p.total > 50) {
-        · large area, may take a few minutes
+      @if (pdfPending() > 0) {
+        <em>checking PDF menus for {{ pdfPending() }} more {{ pdfPending() === 1 ? 'venue' : 'venues' }}</em>
+        · this may take a bit longer
+      } @else {
+        <em>reading menus</em>
+        @if (scanCapped()) {
+          · limited to first {{ p.total }}
+        } @else if (p.total > 50) {
+          · large area, may take a few minutes
+        }
       }
     </p>
     <div class="scan-bar" [style.--pct]="p.total ? (p.scanned / p.total) : 0">
