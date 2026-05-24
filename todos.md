@@ -253,6 +253,21 @@ Still open as a follow-up if desired (deferred — separate from launch blockers
 
 **Verification:** 1200 = 4–18 s, 1210 = 28–92 s depending on cache warmth, both 149/149 done, no container restarts, no `peer closed connection` errors.
 
+### ✅ 29. Phase-1 concurrency raised back to 8 + phase-2 status caption + "Load the rest" — DONE (2026-05-24)
+
+Three small enhancements on top of #28 once the two-phase scan was stable:
+
+**Phase-1 concurrency 4 → 8** (commit `2c1bac0`). With PDFs deferred out of phase 1, every in-flight scan is HTML-only and capped at 1.5 MB body. Eight concurrent scans peak at ~120 MB on top of the ~130 MB baseline (≈ 250 MB) which fits inside the 256 MB ceiling. Live verification on 1220 (201 venues, fully cached): phase 1 finished in 22.3 s — roughly half the prior 33.5 s at concurrency 4.
+
+**`pdf_phase` SSE event + UI caption** (commit `2c1bac0`). After phase 1 emits `progress=N/N` and before phase 2 starts, the backend now emits a `pdf_phase` event with `{count: K}` if any PDFs were deferred. The frontend's scan caption switches from *"reading menus"* to *"checking PDF menus for N more venues · this may take a bit longer"* and counts down as each phase-2 card arrives. So the user understands why the spinner keeps spinning after progress hits 100%.
+
+**Cache always + "Load the rest" button** (commit `33b02a8`). 1080 (150 venues, 29 PDF-bearing) revealed a new ceiling: phase 2 took longer than Scaleway's 300 s per-request timeout (29 PDFs × ~10 s avg ≈ 290 s). Connection drops mid-batch even though the container is alive. Two-part fix:
+
+- Backend: `scan_restaurant` now caches the result *always*, including partials that still carry `_pdf_urls_pending`. `scan_restaurant_pdfs` overwrites the cache with the final result when it completes a venue. Net effect: on a retry, phase 1 returns from cache instantly and phase 2 only re-processes the still-partial PDF venues. Each retry monotonically shrinks the pending set.
+- Frontend: `subscriber.error` now branches on whether a `pdf_phase` event fired earlier in the stream. If yes, instead of the generic error banner it surfaces a *"{N} PDF menus took longer than expected. Load the rest →"* notice. The button re-runs the same scan with `resume=true` so items / current page / scan progress are preserved.
+
+Live verification of the cache-always behaviour: first 1080 attempt left 16 PDFs pending in cache (started at 29, completed 13 before timeout). Second attempt's `pdf_phase_count` came back as 16 immediately — i.e. the partial cache survived and phase 2 started exactly where the previous one stopped. Two to three "Load the rest" clicks should fully resolve any zip up to the realistic Vienna size; further work (process pool, per-PDF concurrency 2, or a 300 → 600 s timeout bump) is on the v2 backlog if traffic exposes a zip too big for the interactive UX.
+
 ### ✅ 28. Two-phase scan: defer PDFs to phase 2 — DONE (2026-05-24)
 
 Even after the `pypdf` swap (#27), zip 1220 (201 venues) and 1210 (149 venues with several heavy PDF menus) were still OOM-killing the Scaleway container mid-scan. The cumulative working set of multiple concurrent scans — each potentially fetching + parsing a multi-MB PDF — kept exceeding the 256 MB ceiling.
