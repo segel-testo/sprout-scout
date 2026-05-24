@@ -1,6 +1,4 @@
 import hashlib
-import logging
-import time
 
 import httpx
 from bs4 import BeautifulSoup
@@ -9,19 +7,6 @@ from services.adapters import foodora, generic, lieferando, pdf
 from services.cache import aget_namespaced, aset_namespaced
 from services.fallback import no_menu_payload
 from services.safe_fetch import safe_get
-
-log = logging.getLogger("sprout")
-
-
-def _rss_mb() -> float:
-    try:
-        with open("/proc/self/status") as f:
-            for line in f:
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1]) / 1024
-    except Exception:
-        pass
-    return 0.0
 
 
 SCAN_TIMEOUT = 20
@@ -87,19 +72,11 @@ async def _dispatch(website: str, client: httpx.AsyncClient) -> tuple[list[dict]
     if lieferando.is_lieferando_url(website):
         return [], _delivery_link("lieferando", website)
 
-    t0 = time.monotonic()
-    rss0 = _rss_mb()
     response = await safe_get(client, website)
     if response is None or response.status_code >= 400:
         return [], None
-    html_kb = len(response.content) // 1024
-    log.info(f"  fetch url={website} kb={html_kb} rss={_rss_mb():.0f} d_rss={_rss_mb()-rss0:+.0f} ms={(time.monotonic()-t0)*1000:.0f}")
-
-    t1 = time.monotonic()
-    rss1 = _rss_mb()
     soup, text = _parse(response.text)
     final_url = str(response.url)
-    log.info(f"  parse html_kb={html_kb} rss={_rss_mb():.0f} d_rss={_rss_mb()-rss1:+.0f} ms={(time.monotonic()-t1)*1000:.0f}")
 
     delivery_link: dict | None = None
     if (link := foodora.find_foodora_link(soup)):
@@ -107,18 +84,11 @@ async def _dispatch(website: str, client: httpx.AsyncClient) -> tuple[list[dict]
     elif (link := lieferando.find_lieferando_link(soup)):
         delivery_link = _delivery_link("lieferando", link)
 
-    rss2 = _rss_mb()
-    t2 = time.monotonic()
     if (dishes := await pdf.scan(soup, final_url, client)):
-        log.info(f"  pdf_done dishes={len(dishes)} rss={_rss_mb():.0f} d_rss={_rss_mb()-rss2:+.0f} ms={(time.monotonic()-t2)*1000:.0f}")
         return dishes, delivery_link
-    log.info(f"  pdf_none rss={_rss_mb():.0f} d_rss={_rss_mb()-rss2:+.0f} ms={(time.monotonic()-t2)*1000:.0f}")
     if (dishes := await generic.scan(text, final_url)):
         return dishes, delivery_link
-    rss3 = _rss_mb()
-    t3 = time.monotonic()
     if (dishes := await _crawl_menu_links(soup, final_url, client)):
-        log.info(f"  crawl_done dishes={len(dishes)} rss={_rss_mb():.0f} d_rss={_rss_mb()-rss3:+.0f} ms={(time.monotonic()-t3)*1000:.0f}")
         return dishes, delivery_link
     return [], delivery_link
 

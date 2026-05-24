@@ -1,8 +1,6 @@
 import asyncio
 import io
-import logging
 import re
-import time
 from urllib.parse import urljoin, urlparse, parse_qs, unquote
 
 import httpx
@@ -11,19 +9,6 @@ from bs4 import BeautifulSoup
 
 from services.extractor import extract_vegan_dishes
 from services.safe_fetch import safe_get, safe_head
-
-log = logging.getLogger("sprout")
-
-
-def _rss_mb() -> float:
-    try:
-        with open("/proc/self/status") as f:
-            for line in f:
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1]) / 1024
-    except Exception:
-        pass
-    return 0.0
 
 
 PDF_VIEWER_PARAMS = ("file", "url", "src")
@@ -76,19 +61,12 @@ def _extract_pdf_from_viewer(url: str) -> str | None:
 async def scan(soup: BeautifulSoup, base_url: str, client: httpx.AsyncClient) -> list[dict]:
     dishes: list[dict] = []
     for pdf_url in collect_pdf_urls(soup, base_url):
-        rss_a = _rss_mb()
-        t_fetch = time.monotonic()
         try:
             content = await _fetch_pdf(pdf_url, client)
         except Exception:
             continue
-        size_kb = (len(content) // 1024) if content else 0
-        log.info(f"    pdf_fetch url={pdf_url} kb={size_kb} rss={_rss_mb():.0f} d_rss={_rss_mb()-rss_a:+.0f} ms={(time.monotonic()-t_fetch)*1000:.0f}")
         if content:
-            rss_b = _rss_mb()
-            t_parse = time.monotonic()
             dishes += await asyncio.to_thread(_scan_pdf_bytes, content, pdf_url)
-            log.info(f"    pdf_parse kb={size_kb} rss={_rss_mb():.0f} d_rss={_rss_mb()-rss_b:+.0f} ms={(time.monotonic()-t_parse)*1000:.0f}")
     return dishes
 
 
