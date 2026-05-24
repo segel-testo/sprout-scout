@@ -1,9 +1,19 @@
+import logging
 import os
+import sys
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from routers import restaurants
+
+_sprout_log = logging.getLogger("sprout")
+if not _sprout_log.handlers:
+    _h = logging.StreamHandler(sys.stderr)
+    _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s sprout %(message)s"))
+    _sprout_log.addHandler(_h)
+    _sprout_log.setLevel(logging.INFO)
+    _sprout_log.propagate = False
 
 app = FastAPI(title="Sprout Scout API")
 

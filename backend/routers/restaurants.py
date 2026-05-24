@@ -1,5 +1,7 @@
 import asyncio
 import json
+import logging
+import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -10,12 +12,24 @@ from services.overpass import FOOD_AMENITIES, fetch_restaurants, fetch_restauran
 from services.scanner import make_client, scan_restaurant
 
 router = APIRouter()
+log = logging.getLogger("sprout")
 
-SCAN_CONCURRENCY = 8
+SCAN_CONCURRENCY = 4
 SCAN_PER_RESTAURANT_TIMEOUT = 20
 SCAN_RESTAURANT_CAP = 500
 SSE_KEEPALIVE_INTERVAL = 15
 ALLOWED_RADII = {500, 1000, 2000}
+
+
+def _rss_mb() -> float:
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024
+    except Exception:
+        pass
+    return 0.0
 
 
 def _validate_query(zip_code: str, country: str, amenity: str | None) -> None:
@@ -127,6 +141,7 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
 
     async def event_stream():
         yield _sse("start", {"total": total, "total_available": total_available, "capped": total_available > total})
+        log.info(f"scan_start total={total} rss_mb={_rss_mb():.0f}")
 
         if total == 0:
             yield _sse("done", {"scanned": 0, "total": 0})
@@ -137,15 +152,20 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
         async with make_client() as client:
             async def scan_one(r):
                 async with semaphore:
+                    t0 = time.monotonic()
                     try:
-                        return ("ok", r, await asyncio.wait_for(
+                        result = await asyncio.wait_for(
                             scan_restaurant(r["id"], r.get("website", ""), r, client=client),
                             timeout=SCAN_PER_RESTAURANT_TIMEOUT,
-                        ))
+                        )
+                        kind = ("ok", r, result)
                     except asyncio.CancelledError:
                         raise
                     except Exception as e:
-                        return ("error", r, str(e))
+                        kind = ("error", r, str(e))
+                    dt = time.monotonic() - t0
+                    log.info(f"scan id={r['id']} dt={dt:.1f}s kind={kind[0]} rss_mb={_rss_mb():.0f}")
+                    return kind
 
             pending = {asyncio.create_task(scan_one(r)) for r in batch}
             scanned = 0
@@ -170,6 +190,7 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
                             yield _sse("error", {"restaurant_id": r["id"], "reason": payload})
                         yield _sse("progress", {"scanned": scanned, "total": total})
                 yield _sse("done", {"scanned": scanned, "total": total})
+                log.info(f"scan_end scanned={scanned}/{total} rss_mb={_rss_mb():.0f}")
             finally:
                 for t in pending:
                     if not t.done():
