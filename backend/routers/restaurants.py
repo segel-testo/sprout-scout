@@ -1,4 +1,6 @@
 import asyncio
+import ctypes
+import gc
 import json
 import logging
 import time
@@ -30,6 +32,19 @@ def _rss_mb() -> float:
     except Exception:
         pass
     return 0.0
+
+
+try:
+    _libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    def _release_mem() -> None:
+        gc.collect()
+        try:
+            _libc.malloc_trim(0)
+        except Exception:
+            pass
+except Exception:
+    def _release_mem() -> None:
+        gc.collect()
 
 
 def _validate_query(zip_code: str, country: str, amenity: str | None) -> None:
@@ -164,7 +179,13 @@ def _stream_scan(restaurants: list[dict], request: Request) -> StreamingResponse
                     except Exception as e:
                         kind = ("error", r, str(e))
                     dt = time.monotonic() - t0
-                    log.info(f"scan id={r['id']} dt={dt:.1f}s kind={kind[0]} rss_mb={_rss_mb():.0f}")
+                    rss_pre = _rss_mb()
+                    _release_mem()
+                    rss_post = _rss_mb()
+                    log.info(
+                        f"scan id={r['id']} dt={dt:.1f}s kind={kind[0]} "
+                        f"rss_pre={rss_pre:.0f} rss_post={rss_post:.0f} freed={rss_pre - rss_post:.0f}"
+                    )
                     return kind
 
             pending = {asyncio.create_task(scan_one(r)) for r in batch}
