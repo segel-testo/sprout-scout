@@ -166,11 +166,13 @@
 <!-- Live scan -->
 @if (loading() && scanProgress(); as p) {
   <section class="scan" aria-live="polite">
-    <div class="scan-count">
-      <span class="scan-num">{{ p.scanned }}</span>
-      <span class="scan-slash">/</span>
-      <span class="scan-tot">{{ p.total }}</span>
-    </div>
+    @if (pdfPending() === 0) {
+      <div class="scan-count">
+        <span class="scan-num">{{ p.scanned }}</span>
+        <span class="scan-slash">/</span>
+        <span class="scan-tot">{{ p.total }}</span>
+      </div>
+    }
     <p class="scan-caption">
       @if (pdfPending() > 0) {
         <em>checking PDF menus for {{ pdfPending() }} more {{ pdfPending() === 1 ? 'venue' : 'venues' }}</em>
@@ -184,9 +186,11 @@
         }
       }
     </p>
-    <div class="scan-bar" [style.--pct]="p.total ? (p.scanned / p.total) : 0">
-      <span class="scan-bar-fill"></span>
-    </div>
+    @if (pdfPending() === 0) {
+      <div class="scan-bar" [style.--pct]="p.total ? (p.scanned / p.total) : 0">
+        <span class="scan-bar-fill"></span>
+      </div>
+    }
   </section>
 }
 

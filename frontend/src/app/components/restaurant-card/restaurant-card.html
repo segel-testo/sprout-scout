@@ -12,15 +12,9 @@
       Vegan options found
     </p>
 
-    @if (restaurant.address || restaurant.phone) {
+    @if (restaurant.address) {
       <div class="meta">
-        @if (restaurant.address) {
-          <span class="meta-item address">{{ restaurant.address }}</span>
-        }
-        @if (restaurant.phone) {
-          <span class="meta-sep" aria-hidden="true">·</span>
-          <a class="meta-item phone" [href]="'tel:' + restaurant.phone">{{ restaurant.phone }}</a>
-        }
+        <span class="meta-item address">{{ restaurant.address }}</span>
       </div>
     }
   </div>

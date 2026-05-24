@@ -90,21 +90,6 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--forest);
-  position: relative;
-  width: fit-content;
-  padding-bottom: 2px;
-
-  &::after {
-    content: '';
-    position: absolute;
-    left: 18px;
-    right: 0;
-    bottom: 0;
-    height: 4px;
-    background: var(--chartreuse);
-    z-index: -1;
-    transform: translateY(-3px);
-  }
 
   .dot {
     width: 6px;
@@ -125,23 +110,6 @@
   font-size: 0.9rem;
   color: var(--moss);
   line-height: 1.5;
-}
-
-.meta-sep {
-  color: var(--sage);
-}
-
-.meta-item {
-  &.phone {
-    color: var(--moss);
-    transition: color var(--t-fast) var(--ease);
-    border-bottom: 1px dotted transparent;
-
-    &:hover {
-      color: var(--forest);
-      border-bottom-color: var(--forest);
-    }
-  }
 }
 
 // ── CTA link ─────────────────────────────────────────────────────
