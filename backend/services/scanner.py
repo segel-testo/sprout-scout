@@ -37,8 +37,11 @@ async def scan_restaurant(
         return cached
 
     result = await _scan_uncached(restaurant_id, website, restaurant, client, defer_pdfs=defer_pdfs)
-    if not result.get("_pdf_urls_pending"):
-        await aset_namespaced("scan", cache_key, result)
+    # Cache always — even partial results with `_pdf_urls_pending`. On a subsequent
+    # scan of the same zip, phase 1 will return the cached partial instantly and
+    # phase 2 will pick up where it left off. scan_restaurant_pdfs overwrites the
+    # cache with the final result when it finishes.
+    await aset_namespaced("scan", cache_key, result)
     return result
 
 

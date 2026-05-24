@@ -57,6 +57,9 @@ export class Search implements OnDestroy {
   scanProgress = signal<{ scanned: number; total: number } | null>(null);
   scanCapped = signal(false);
   pdfPending = signal<number>(0);
+  canLoadRest = signal(false);
+  remainingPdfs = signal(0);
+  private hadPdfPhase = false;
 
   currentPage = signal(1);
   totalPages = computed(() => Math.max(1, Math.ceil(this.items().length / PAGE_SIZE)));
@@ -153,14 +156,19 @@ export class Search implements OnDestroy {
     }
   }
 
-  private startStream(stream$: ReturnType<RestaurantService['scanStream']>) {
+  private startStream(stream$: ReturnType<RestaurantService['scanStream']>, resume = false) {
     this.error.set('');
-    this.items.set([]);
-    this.currentPage.set(1);
-    this.scanProgress.set(null);
-    this.scanCapped.set(false);
+    if (!resume) {
+      this.items.set([]);
+      this.currentPage.set(1);
+      this.scanProgress.set(null);
+      this.scanCapped.set(false);
+      this.lastScanWasEmpty.set(false);
+    }
     this.pdfPending.set(0);
-    this.lastScanWasEmpty.set(false);
+    this.canLoadRest.set(false);
+    this.remainingPdfs.set(0);
+    this.hadPdfPhase = false;
     this.streamSub?.unsubscribe();
 
     this.loading.set(true);
@@ -185,6 +193,7 @@ export class Search implements OnDestroy {
           this.scanProgress.set({ scanned: event.scanned, total: event.total });
         } else if (event.type === 'pdf_phase') {
           this.pdfPending.set(event.count);
+          this.hadPdfPhase = true;
         } else if (event.type === 'error') {
           if (this.pdfPending() > 0) {
             this.pdfPending.update((n) => Math.max(0, n - 1));
@@ -203,12 +212,34 @@ export class Search implements OnDestroy {
         }
       },
       error: () => {
-        this.error.set(
-          'Could not start the search. The directory service is temporarily unavailable — please try again in a moment.',
-        );
         this.loading.set(false);
+        if (this.hadPdfPhase) {
+          // Stream was cut during phase 2 — surface a "Load the rest" path so the
+          // user can resume just the remaining PDF batch on the next request.
+          this.remainingPdfs.set(this.pdfPending());
+          this.canLoadRest.set(true);
+        } else {
+          this.error.set(
+            'Could not start the search. The directory service is temporarily unavailable — please try again in a moment.',
+          );
+        }
       },
     });
+  }
+
+  loadRest() {
+    this.canLoadRest.set(false);
+    if (this.mode() === 'zip') {
+      this.startStream(this.restaurantService.scanStream(this.zipCode, this.selectedAmenity), true);
+    } else {
+      const c = this.coords();
+      if (c) {
+        this.startStream(
+          this.restaurantService.scanStreamByRadius(c.lat, c.lon, this.radius(), this.selectedAmenity),
+          true,
+        );
+      }
+    }
   }
 
   tryLargerRadius() {

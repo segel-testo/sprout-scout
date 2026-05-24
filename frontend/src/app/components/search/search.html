@@ -208,6 +208,19 @@
   </section>
 }
 
+<!-- Phase-2 timeout: offer to resume just the unfinished PDF batch -->
+@if (canLoadRest()) {
+  <section class="notice">
+    <p class="notice-text">
+      <em>{{ remainingPdfs() }} PDF menu{{ remainingPdfs() === 1 ? '' : 's' }} took longer than expected.</em>
+    </p>
+    <button class="link-btn" type="button" (click)="loadRest()">
+      Load the rest
+      <span class="arrow">→</span>
+    </button>
+  </section>
+}
+
 <!-- Results -->
 @if (items().length > 0) {
   <section class="results-section">
