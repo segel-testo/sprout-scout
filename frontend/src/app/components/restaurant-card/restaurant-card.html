@@ -21,7 +21,21 @@
           rel="noopener"
           [attr.aria-label]="'Open ' + restaurant.address + ' in Google Maps'"
         >
-          <span class="pin" aria-hidden="true">📍</span>
+          <svg
+            class="pin"
+            viewBox="0 0 24 24"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 21s6.5-5.8 6.5-10.5a6.5 6.5 0 1 0-13 0C5.5 15.2 12 21 12 21z" />
+            <circle cx="12" cy="10.5" r="2.25" />
+          </svg>
           <span class="address-text">{{ restaurant.address }}</span>
         </a>
       </div>
