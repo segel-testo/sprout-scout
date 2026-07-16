@@ -14,7 +14,16 @@
 
     @if (restaurant.address) {
       <div class="meta">
-        <span class="meta-item address">{{ restaurant.address }}</span>
+        <a
+          class="meta-item address"
+          [href]="mapsUrl"
+          target="_blank"
+          rel="noopener"
+          [attr.aria-label]="'Open ' + restaurant.address + ' in Google Maps'"
+        >
+          <span class="pin" aria-hidden="true">📍</span>
+          <span class="address-text">{{ restaurant.address }}</span>
+        </a>
       </div>
     }
   </div>
