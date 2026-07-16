@@ -164,7 +164,15 @@
 </section>
 
 <!-- Live scan -->
-@if (loading() && scanProgress(); as p) {
+@if (loading() && !scanProgress()) {
+  <!-- OSM lookup window — the scan counter hasn't started yet, so give
+       the user a hint that we're still fetching the venue list. -->
+  <section class="scan scan-prelude" aria-live="polite">
+    <p class="scan-caption">
+      <em>{{ mode() === 'radius' ? 'finding places near you' : 'finding places in ' + zipCode }}</em><span class="dotty" aria-hidden="true"></span>
+    </p>
+  </section>
+} @else if (loading() && scanProgress(); as p) {
   <section class="scan" aria-live="polite">
     @if (pdfPending() === 0) {
       <div class="scan-count">
