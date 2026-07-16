@@ -112,6 +112,40 @@
   line-height: 1.5;
 }
 
+.address {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--moss);
+  text-decoration: none;
+  transition: color var(--t-mid) var(--ease);
+
+  .pin {
+    flex: none;
+    color: var(--leaf-d);
+    transition: color var(--t-mid) var(--ease), transform var(--t-mid) var(--ease);
+  }
+
+  .address-text {
+    border-bottom: 1px solid transparent;
+    transition: border-color var(--t-mid) var(--ease);
+  }
+
+  &:hover,
+  &:focus-visible {
+    color: var(--forest);
+
+    .pin {
+      color: var(--forest);
+      transform: translateY(-1px);
+    }
+
+    .address-text {
+      border-bottom-color: var(--chartreuse-d);
+    }
+  }
+}
+
 // ── CTA link ─────────────────────────────────────────────────────
 .cta-link {
   display: inline-flex;
