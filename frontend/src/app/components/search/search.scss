@@ -482,6 +482,14 @@
   to   { opacity: 1; transform: scale(1); }
 }
 
+// Compact variant shown while the venue list is still being fetched
+// (before the scan counter appears) — no big numeral, just a caption.
+.scan-prelude {
+  padding: 22px 0;
+
+  .scan-caption { margin-top: 0; }
+}
+
 .scan-count {
   font-family: var(--display);
   font-variation-settings: 'opsz' 144, 'SOFT' 30, 'wght' 320;
